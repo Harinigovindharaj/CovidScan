@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>CovidScan — AI Chest X-Ray Classifier</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg:        #0a0e14;
+      --surface:   #111720;
+      --surface2:  #16202e;
+      --border:    #1e2d3d;
+      --accent:    #00d4ff;
+      --accent2:   #0087b3;
+      --normal:    #10b981;
+      --pneumonia: #f59e0b;
+      --covid:     #ef4444;
+      --text:      #e2e8f0;
+      --muted:     #5d7a9a;
+      --mono:      'DM Mono', monospace;
+      --sans:      'Syne', sans-serif;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* ── Grid background ── */
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(0,212,255,.03) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(0,212,255,.03) 1px, transparent 1px);
+      background-size: 40px 40px;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    /* ── Navbar ── */
+    nav {
+      position: sticky; top: 0; z-index: 100;
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 2rem;
+      height: 60px;
+      background: rgba(10,14,20,.85);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-brand {
+      display: flex; align-items: center; gap: .6rem;
+      font-size: 1.1rem; font-weight: 800; letter-spacing: -.02em;
+    }
+    .nav-brand .dot { color: var(--accent); }
+    .nav-pill {
+      font-family: var(--mono);
+      font-size: .7rem;
+      padding: .25rem .75rem;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      color: var(--muted);
+    }
+    #status-dot {
+      display: inline-block; width: 7px; height: 7px;
+      border-radius: 50%; background: var(--muted);
+      margin-right: .4rem; transition: background .3s;
+    }
+    #status-dot.live { background: var(--normal); box-shadow: 0 0 8px var(--normal); }
+
+    /* ── Layout ── */
+    main {
+      position: relative; z-index: 1;
+      max-width: 1200px; margin: 0 auto;
+      padding: 3rem 1.5rem 5rem;
+    }
+
+    .hero {
+      text-align: center; margin-bottom: 3.5rem;
+    }
+    .hero h1 {
+      font-size: clamp(2.2rem, 5vw, 3.8rem);
+      font-weight: 800; line-height: 1.05;
+      letter-spacing: -.04em;
+    }
+    .hero h1 span { color: var(--accent); }
+    .hero p {
+      margin-top: .8rem;
+      color: var(--muted);
+      font-size: 1rem;
+      font-family: var(--mono);
+      letter-spacing: .02em;
+    }
+
+    /* ── Two-column layout ── */
+    .workspace {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1.5rem;
+      align-items: start;
+    }
+    @media (max-width: 768px) {
+      .workspace { grid-template-columns: 1fr; }
+    }
+
+    /* ── Card ── */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.75rem;
+      position: relative;
+      overflow: hidden;
+    }
+    .card::before {
+      content: '';
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 1px;
+      background: linear-gradient(90deg, transparent, var(--accent), transparent);
+      opacity: .4;
+    }
+    .card-label {
+      font-family: var(--mono);
+      font-size: .65rem;
+      letter-spacing: .14em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 1.2rem;
+    }
+
+    /* ── Upload zone ── */
+    #drop-zone {
+      border: 2px dashed var(--border);
+      border-radius: 10px;
+      padding: 3rem 1.5rem;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color .2s, background .2s;
+      position: relative;
+    }
+    #drop-zone:hover, #drop-zone.drag-over {
+      border-color: var(--accent);
+      background: rgba(0,212,255,.04);
+    }
+    #drop-zone input { display: none; }
+    .upload-icon {
+      width: 48px; height: 48px; margin: 0 auto 1rem;
+      opacity: .4;
+    }
+    #drop-zone h3 { font-size: .95rem; font-weight: 600; margin-bottom: .4rem; }
+    #drop-zone p  { font-size: .75rem; color: var(--muted); font-family: var(--mono); }
+
+    /* ── Preview ── */
+    #preview-wrap {
+      display: none;
+      flex-direction: column; align-items: center; gap: 1rem;
+    }
+    #preview-img {
+      width: 100%; max-height: 260px;
+      object-fit: contain;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+    }
+    .img-meta {
+      font-family: var(--mono); font-size: .7rem;
+      color: var(--muted); text-align: center;
+    }
+
+    /* ── Buttons ── */
+    .btn-row { display: flex; gap: .75rem; margin-top: 1.25rem; }
+    button {
+      font-family: var(--sans);
+      font-size: .85rem; font-weight: 600;
+      border: none; border-radius: 8px;
+      cursor: pointer;
+      padding: .7rem 1.4rem;
+      transition: opacity .15s, transform .1s;
+    }
+    button:active { transform: scale(.97); }
+    .btn-primary {
+      background: var(--accent);
+      color: #000;
+      flex: 1;
+    }
+    .btn-primary:disabled { opacity: .4; cursor: not-allowed; }
+    .btn-ghost {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .btn-ghost:hover { color: var(--text); }
+
+    /* ── Loader ── */
+    #loader {
+      display: none;
+      flex-direction: column; align-items: center; gap: 1rem;
+      padding: 2rem;
+    }
+    .scanner {
+      width: 80px; height: 80px;
+      position: relative;
+    }
+    .scanner-ring {
+      width: 100%; height: 100%;
+      border: 2px solid transparent;
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 1s linear infinite;
+      position: absolute;
+    }
+    .scanner-ring:nth-child(2) {
+      width: 60%; height: 60%; top: 20%; left: 20%;
+      border-top-color: var(--accent2);
+      animation-duration: .7s;
+      animation-direction: reverse;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #loader p {
+      font-family: var(--mono); font-size: .75rem;
+      color: var(--muted); letter-spacing: .1em;
+    }
+
+    /* ── Result panel ── */
+    #result-panel { display: none; }
+
+    .diagnosis-badge {
+      display: inline-flex; align-items: center; gap: .6rem;
+      padding: .6rem 1.2rem;
+      border-radius: 8px;
+      font-size: 1.1rem; font-weight: 700;
+      margin-bottom: 1.5rem;
+    }
+    .diagnosis-badge .badge-dot {
+      width: 10px; height: 10px; border-radius: 50%;
+    }
+
+    /* ── Probability bars ── */
+    .prob-list { display: flex; flex-direction: column; gap: .9rem; }
+    .prob-item {}
+    .prob-header {
+      display: flex; justify-content: space-between;
+      font-family: var(--mono); font-size: .75rem;
+      margin-bottom: .35rem;
+    }
+    .prob-bar-track {
+      height: 8px; border-radius: 999px;
+      background: var(--surface2);
+      overflow: hidden;
+    }
+    .prob-bar-fill {
+      height: 100%; border-radius: 999px;
+      width: 0%;
+      transition: width 1s cubic-bezier(.16,1,.3,1);
+    }
+
+    /* ── Stats row ── */
+    .stats-row {
+      display: grid; grid-template-columns: repeat(3,1fr);
+      gap: .75rem; margin-top: 1.5rem;
+    }
+    .stat-cell {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: .9rem;
+      text-align: center;
+    }
+    .stat-cell .val {
+      font-size: 1.5rem; font-weight: 800;
+      letter-spacing: -.04em; line-height: 1;
+      margin-bottom: .2rem;
+    }
+    .stat-cell .lbl {
+      font-family: var(--mono); font-size: .62rem;
+      color: var(--muted); text-transform: uppercase; letter-spacing: .1em;
+    }
+
+    /* ── Disclaimer ── */
+    .disclaimer {
+      margin-top: 1.5rem;
+      padding: .9rem 1rem;
+      background: rgba(239,68,68,.06);
+      border: 1px solid rgba(239,68,68,.2);
+      border-radius: 8px;
+      font-family: var(--mono);
+      font-size: .68rem;
+      color: #f87171;
+      line-height: 1.6;
+    }
+
+    /* ── Demo badge ── */
+    .demo-notice {
+      margin-top: .75rem;
+      padding: .6rem 1rem;
+      background: rgba(245,158,11,.07);
+      border: 1px solid rgba(245,158,11,.2);
+      border-radius: 8px;
+      font-family: var(--mono);
+      font-size: .68rem;
+      color: #fbbf24;
+    }
+
+    /* ── History ── */
+    #history-section { margin-top: 2rem; }
+    #history-section h2 {
+      font-size: .9rem; font-weight: 700;
+      letter-spacing: .05em; text-transform: uppercase;
+      color: var(--muted); margin-bottom: 1rem;
+    }
+    #history-list {
+      display: flex; flex-direction: column; gap: .6rem;
+    }
+    .hist-item {
+      display: flex; align-items: center; gap: 1rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: .75rem 1rem;
+      animation: slideIn .3s ease;
+    }
+    @keyframes slideIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+    .hist-thumb {
+      width: 44px; height: 44px; border-radius: 6px;
+      object-fit: cover; border: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .hist-info { flex: 1; }
+    .hist-name { font-size: .8rem; font-weight: 600; }
+    .hist-sub  { font-family: var(--mono); font-size: .65rem; color: var(--muted); margin-top: .15rem; }
+    .hist-badge {
+      font-family: var(--mono); font-size: .65rem; font-weight: 500;
+      padding: .2rem .6rem; border-radius: 999px;
+    }
+
+    /* ── Empty state ── */
+    .empty {
+      text-align: center; padding: 2rem;
+      font-family: var(--mono); font-size: .75rem; color: var(--muted);
+    }
+
+    /* ── Toast ── */
+    #toast {
+      position: fixed; bottom: 1.5rem; right: 1.5rem; z-index: 999;
+      background: var(--surface2); border: 1px solid var(--border);
+      border-radius: 8px; padding: .8rem 1.2rem;
+      font-family: var(--mono); font-size: .75rem;
+      opacity: 0; transform: translateY(8px);
+      transition: opacity .25s, transform .25s;
+      pointer-events: none; max-width: 300px;
+    }
+    #toast.show { opacity: 1; transform: translateY(0); }
+    #toast.error { border-color: rgba(239,68,68,.4); color: #f87171; }
+  </style>
+</head>
+<body>
+
+<nav>
+  <div class="nav-brand">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#00d4ff" stroke-width="2" stroke-linecap="round">
+      <path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/>
+    </svg>
+    Covid<span class="dot">Scan</span>
+  </div>
+  <div class="nav-pill">
+    <span id="status-dot"></span><span id="status-text">checking model…</span>
+  </div>
+</nav>
+
+<main>
+  <div class="hero">
+    <h1>Chest X-Ray<br><span>Classification</span></h1>
+    <p>// VGG16 · Transfer Learning · 3-class diagnosis</p>
+  </div>
+
+  <div class="workspace">
+
+    <!-- Upload card -->
+    <div class="card">
+      <div class="card-label">// Input — Upload X-Ray</div>
+
+      <div id="drop-zone">
+        <input type="file" id="file-input" accept=".png,.jpg,.jpeg,.bmp,.webp" />
+        <svg class="upload-icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="6" y="6" width="36" height="36" rx="4"/>
+          <path d="M24 16v16M16 24l8-8 8 8"/>
+          <circle cx="24" cy="24" r="10" stroke-dasharray="4 4"/>
+        </svg>
+        <h3>Drop X-Ray image here</h3>
+        <p>PNG · JPG · BMP · WEBP — max 16 MB</p>
+      </div>
+
+      <div id="preview-wrap">
+        <img id="preview-img" src="" alt="X-Ray Preview" />
+        <div class="img-meta" id="img-meta"></div>
+      </div>
+
+      <div class="btn-row">
+        <button class="btn-primary" id="analyze-btn" disabled>Analyze X-Ray</button>
+        <button class="btn-ghost" id="reset-btn">Reset</button>
+      </div>
+
+      <div class="disclaimer" style="margin-top:1.25rem">
+        ⚠ For research & educational purposes only. Not a substitute for clinical diagnosis.
+      </div>
+    </div>
+
+    <!-- Result card -->
+    <div class="card">
+      <div class="card-label">// Output — Diagnosis</div>
+
+      <!-- Idle state -->
+      <div id="idle-state" style="text-align:center;padding:3rem 1rem;">
+        <svg width="52" height="52" viewBox="0 0 52 52" fill="none" stroke="#1e2d3d" stroke-width="2" style="margin:0 auto 1rem">
+          <circle cx="26" cy="26" r="22"/>
+          <path d="M26 18v10l6 3"/>
+        </svg>
+        <p style="font-family:var(--mono);font-size:.75rem;color:var(--muted)">Awaiting image input…</p>
+      </div>
+
+      <!-- Loader -->
+      <div id="loader">
+        <div class="scanner">
+          <div class="scanner-ring"></div>
+          <div class="scanner-ring"></div>
+        </div>
+        <p>Analyzing radiograph…</p>
+      </div>
+
+      <!-- Result -->
+      <div id="result-panel">
+        <div id="diagnosis-badge" class="diagnosis-badge">
+          <div class="badge-dot" id="badge-dot"></div>
+          <span id="diagnosis-label">–</span>
+        </div>
+
+        <div class="prob-list" id="prob-list"></div>
+
+        <div class="stats-row">
+          <div class="stat-cell">
+            <div class="val" id="conf-val">–</div>
+            <div class="lbl">Confidence</div>
+          </div>
+          <div class="stat-cell">
+            <div class="val" id="class-val">–</div>
+            <div class="lbl">Class</div>
+          </div>
+          <div class="stat-cell">
+            <div class="val" id="model-val">VGG16</div>
+            <div class="lbl">Model</div>
+          </div>
+        </div>
+
+        <div id="demo-notice" class="demo-notice" style="display:none">
+          ℹ Demo mode — no model loaded. Place <code>vgg16_covid.keras</code> next to <code>app.py</code> to enable real inference.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- History -->
+  <div id="history-section">
+    <h2>// Scan History</h2>
+    <div id="history-list">
+      <div class="empty" id="history-empty">No scans yet — upload an image to begin.</div>
+    </div>
+  </div>
+</main>
+
+<div id="toast"></div>
+
+<script>
+  const CLASS_COLORS = { Normal: '#10b981', 'Viral Pneumonia': '#f59e0b', Covid: '#ef4444' };
+  let selectedFile = null;
+  const history = [];
+
+  // ── Status check ──────────────────────────────────────────────────────────
+  async function checkStatus() {
+    try {
+      const r = await fetch('/api/status');
+      const d = await r.json();
+      const dot  = document.getElementById('status-dot');
+      const text = document.getElementById('status-text');
+      if (d.model_loaded) {
+        dot.classList.add('live');
+        text.textContent = 'Model ready';
+      } else {
+        text.textContent = d.tf_available ? 'Model not found' : 'Demo mode';
+      }
+    } catch(e) {
+      document.getElementById('status-text').textContent = 'Server offline';
+    }
+  }
+  checkStatus();
+
+  // ── Drop zone ─────────────────────────────────────────────────────────────
+  const dropZone   = document.getElementById('drop-zone');
+  const fileInput  = document.getElementById('file-input');
+  const previewWrap = document.getElementById('preview-wrap');
+  const previewImg = document.getElementById('preview-img');
+  const analyzeBtn = document.getElementById('analyze-btn');
+  const resetBtn   = document.getElementById('reset-btn');
+
+  dropZone.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', e => handleFile(e.target.files[0]));
+
+  dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('drag-over'); });
+  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
+  dropZone.addEventListener('drop', e => {
+    e.preventDefault(); dropZone.classList.remove('drag-over');
+    if (e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]);
+  });
+
+  function handleFile(file) {
+    if (!file) return;
+    const allowed = ['image/png','image/jpeg','image/bmp','image/webp'];
+    if (!allowed.includes(file.type)) { showToast('Unsupported file type', true); return; }
+    selectedFile = file;
+    const url = URL.createObjectURL(file);
+    previewImg.src = url;
+    document.getElementById('img-meta').textContent = `${file.name} · ${(file.size/1024).toFixed(1)} KB`;
+    dropZone.style.display = 'none';
+    previewWrap.style.display = 'flex';
+    analyzeBtn.disabled = false;
+    // reset result
+    showIdle();
+  }
+
+  resetBtn.addEventListener('click', () => {
+    selectedFile = null;
+    fileInput.value = '';
+    previewImg.src = '';
+    dropZone.style.display = '';
+    previewWrap.style.display = 'none';
+    analyzeBtn.disabled = true;
+    showIdle();
+  });
+
+  // ── Analysis ──────────────────────────────────────────────────────────────
+  analyzeBtn.addEventListener('click', async () => {
+    if (!selectedFile) return;
+    analyzeBtn.disabled = true;
+    showLoader();
+
+    const fd = new FormData();
+    fd.append('file', selectedFile);
+
+    try {
+      const r = await fetch('/api/predict', { method: 'POST', body: fd });
+      const d = await r.json();
+      if (!r.ok) { showToast(d.error || 'Server error', true); showIdle(); return; }
+      renderResult(d);
+      addHistory(d);
+    } catch(e) {
+      showToast('Network error – is Flask running?', true);
+      showToast(e.message, true);
+      showIdle();
+    } finally {
+      analyzeBtn.disabled = false;
+    }
+  });
+
+  function renderResult(d) {
+    document.getElementById('idle-state').style.display = 'none';
+    document.getElementById('loader').style.display = 'none';
+    const panel = document.getElementById('result-panel');
+    panel.style.display = '';
+
+    const color = CLASS_COLORS[d.predicted_class] || '#00d4ff';
+    const badge = document.getElementById('diagnosis-badge');
+    badge.style.background = color + '18';
+    badge.style.border = `1px solid ${color}44`;
+    document.getElementById('badge-dot').style.background = color;
+    document.getElementById('badge-dot').style.boxShadow = `0 0 8px ${color}`;
+    document.getElementById('diagnosis-label').textContent = d.predicted_class;
+    document.getElementById('diagnosis-label').style.color = color;
+
+    document.getElementById('conf-val').textContent = d.confidence.toFixed(1) + '%';
+    document.getElementById('conf-val').style.color = color;
+    document.getElementById('class-val').textContent = d.predicted_index;
+
+    // Probability bars
+    const list = document.getElementById('prob-list');
+    list.innerHTML = '';
+    d.probabilities.forEach(p => {
+      const item = document.createElement('div');
+      item.className = 'prob-item';
+      item.innerHTML = `
+        <div class="prob-header">
+          <span>${p.class}</span>
+          <span style="color:${p.color}">${p.prob.toFixed(1)}%</span>
+        </div>
+        <div class="prob-bar-track">
+          <div class="prob-bar-fill" style="background:${p.color}" data-width="${p.prob}"></div>
+        </div>`;
+      list.appendChild(item);
+    });
+    // animate bars
+    requestAnimationFrame(() => {
+      list.querySelectorAll('.prob-bar-fill').forEach(bar => {
+        bar.style.width = bar.dataset.width + '%';
+      });
+    });
+
+    document.getElementById('demo-notice').style.display = d.demo_mode ? '' : 'none';
+  }
+
+  function showIdle() {
+    document.getElementById('idle-state').style.display = '';
+    document.getElementById('loader').style.display = 'none';
+    document.getElementById('result-panel').style.display = 'none';
+  }
+
+  function showLoader() {
+    document.getElementById('idle-state').style.display = 'none';
+    document.getElementById('loader').style.display = 'flex';
+    document.getElementById('result-panel').style.display = 'none';
+  }
+
+  // ── History ───────────────────────────────────────────────────────────────
+  function addHistory(d) {
+    history.unshift(d);
+    renderHistory();
+  }
+
+  function renderHistory() {
+    const list = document.getElementById('history-list');
+    const empty = document.getElementById('history-empty');
+    if (history.length === 0) { empty.style.display = ''; return; }
+    empty.style.display = 'none';
+    list.innerHTML = '';
+    history.slice(0, 8).forEach(d => {
+      const color = CLASS_COLORS[d.predicted_class] || '#00d4ff';
+      const item = document.createElement('div');
+      item.className = 'hist-item';
+      item.innerHTML = `
+        <img class="hist-thumb" src="${d.image}" alt="scan"/>
+        <div class="hist-info">
+          <div class="hist-name">${d.filename}</div>
+          <div class="hist-sub">Confidence: ${d.confidence.toFixed(1)}%${d.demo_mode ? ' · demo' : ''}</div>
+        </div>
+        <span class="hist-badge" style="background:${color}18;color:${color};border:1px solid ${color}44">
+          ${d.predicted_class}
+        </span>`;
+      list.appendChild(item);
+    });
+  }
+
+  // ── Toast ─────────────────────────────────────────────────────────────────
+  let toastTimer;
+  function showToast(msg, isError = false) {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.className = 'show' + (isError ? ' error' : '');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.className = '', 3200);
+  }
+</script>
+</body>
+</html>
